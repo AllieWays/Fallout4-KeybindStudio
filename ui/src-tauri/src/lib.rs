@@ -9,36 +9,155 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
 
 #[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+#[cfg(windows)]
+const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: i32 = 9;
+#[cfg(windows)]
+const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x00002000;
 
-struct SidecarChild(Mutex<Option<Child>>);
+#[cfg(windows)]
+#[repr(C)]
+struct IoCounters {
+    read_operation_count: u64,
+    write_operation_count: u64,
+    other_operation_count: u64,
+    read_transfer_count: u64,
+    write_transfer_count: u64,
+    other_transfer_count: u64,
+}
 
-fn spawn_backend_sidecar() -> Option<Child> {
+#[cfg(windows)]
+#[repr(C)]
+struct JobObjectBasicLimitInformation {
+    per_process_user_time_limit: i64,
+    per_job_user_time_limit: i64,
+    limit_flags: u32,
+    minimum_working_set_size: usize,
+    maximum_working_set_size: usize,
+    active_process_limit: u32,
+    affinity: usize,
+    priority_class: u32,
+    scheduling_class: u32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct JobObjectExtendedLimitInformation {
+    basic_limit_information: JobObjectBasicLimitInformation,
+    io_info: IoCounters,
+    process_memory_limit: usize,
+    job_memory_limit: usize,
+    peak_process_memory_used: usize,
+    peak_job_memory_used: usize,
+}
+
+#[cfg(windows)]
+struct SidecarJob(isize);
+
+#[cfg(windows)]
+impl Drop for SidecarJob {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            unsafe {
+                CloseHandle(self.0);
+            }
+            self.0 = 0;
+        }
+    }
+}
+
+struct SidecarChild {
+    child: Mutex<Option<Child>>,
+    #[cfg(windows)]
+    job: Mutex<Option<SidecarJob>>,
+}
+
+#[cfg(windows)]
+fn attach_kill_on_close_job(child: &Child) -> Option<SidecarJob> {
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job == 0 {
+            return None;
+        }
+        let mut info: JobObjectExtendedLimitInformation = std::mem::zeroed();
+        info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let ok = SetInformationJobObject(
+            job,
+            JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+            &mut info as *mut _ as *mut std::ffi::c_void,
+            std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+        );
+        if ok == 0 {
+            CloseHandle(job);
+            return None;
+        }
+        let assigned = AssignProcessToJobObject(job, child.as_raw_handle() as isize);
+        if assigned == 0 {
+            CloseHandle(job);
+            return None;
+        }
+        Some(SidecarJob(job))
+    }
+}
+
+#[cfg(windows)]
+fn kill_process_tree(pid: u32) {
+    let mut cmd = Command::new("taskkill");
+    cmd.args(["/F", "/T", "/PID", &pid.to_string()]);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let _ = cmd.output();
+}
+
+fn spawn_backend_sidecar() -> SidecarChild {
     // Reuse an already-running backend on 127.0.0.1:8742 (e.g. dev mode)
-    if TcpStream::connect_timeout(
-        &"127.0.0.1:8742".parse().ok()?,
-        Duration::from_millis(120),
-    )
-    .is_ok()
-    {
-        return None;
+    let already_up = "127.0.0.1:8742"
+        .parse()
+        .ok()
+        .map(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_ok())
+        .unwrap_or(false);
+    if already_up {
+        return SidecarChild {
+            child: Mutex::new(None),
+            #[cfg(windows)]
+            job: Mutex::new(None),
+        };
     }
 
-    let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    let candidates = [
-        exe_dir.join("fo4ks-backend.exe"),
-        exe_dir.join("binaries").join("fo4ks-backend-x86_64-pc-windows-msvc.exe"),
-    ];
-    let bin = candidates.into_iter().find(|p| p.is_file())?;
+    let bin = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .and_then(|exe_dir| {
+            [
+                exe_dir.join("fo4ks-backend.exe"),
+                exe_dir
+                    .join("binaries")
+                    .join("fo4ks-backend-x86_64-pc-windows-msvc.exe"),
+            ]
+            .into_iter()
+            .find(|p| p.is_file())
+        });
 
-    let mut cmd = Command::new(bin);
-    cmd.arg("--no-browser");
+    let spawned = bin.and_then(|path| {
+        let mut cmd = Command::new(path);
+        cmd.arg("--no-browser");
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn().ok()
+    });
+
     #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd.spawn().ok()
+    let job = spawned.as_ref().and_then(attach_kill_on_close_job);
+
+    SidecarChild {
+        child: Mutex::new(spawned),
+        #[cfg(windows)]
+        job: Mutex::new(job),
+    }
 }
 
 const PIPE_NAME: &str = r"\\.\pipe\FO4KeybindStudio";
@@ -71,6 +190,15 @@ extern "system" {
     fn GetWindowLongPtrW(hwnd: isize, n_index: i32) -> isize;
     fn SetWindowLongPtrW(hwnd: isize, n_index: i32, dw_new_long: isize) -> isize;
     fn SetLayeredWindowAttributes(hwnd: isize, cr_key: u32, b_alpha: u8, dw_flags: u32) -> i32;
+    fn CreateJobObjectW(lp_job_attributes: *const std::ffi::c_void, lp_name: *const u16) -> isize;
+    fn SetInformationJobObject(
+        h_job: isize,
+        job_object_information_class: i32,
+        lp_job_object_information: *mut std::ffi::c_void,
+        cb_job_object_information_length: u32,
+    ) -> i32;
+    fn AssignProcessToJobObject(h_job: isize, h_process: isize) -> i32;
+    fn CloseHandle(h_object: isize) -> i32;
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -263,7 +391,7 @@ pub fn run() {
         always_on_top: false,
         click_through: false,
     }));
-    let sidecar = SidecarChild(Mutex::new(spawn_backend_sidecar()));
+    let sidecar = spawn_backend_sidecar();
     spawn_pipe_reader(Arc::clone(&shared));
 
     let overlay_for_setup = Arc::clone(&overlay);
@@ -287,10 +415,18 @@ pub fn run() {
     app.run(|handle, event| {
         if matches!(event, RunEvent::Exit) {
             if let Some(state) = handle.try_state::<SidecarChild>() {
-                if let Ok(mut guard) = state.0.lock() {
+                if let Ok(mut guard) = state.child.lock() {
                     if let Some(mut child) = guard.take() {
+                        #[cfg(windows)]
+                        kill_process_tree(child.id());
                         let _ = child.kill();
+                        let _ = child.wait();
                     }
+                }
+                #[cfg(windows)]
+                if let Ok(mut job_guard) = state.job.lock() {
+                    // Dropping SidecarJob closes the handle and triggers KILL_ON_JOB_CLOSE
+                    let _ = job_guard.take();
                 }
             }
         }
