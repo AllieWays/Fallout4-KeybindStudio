@@ -1,6 +1,15 @@
-# Fallout 4 Keybind Studio
+<div align="center">
+  <img src="https://raw.githubusercontent.com/AllieWays/AllieWays-Brand/main/assets/banners/allieways-banner.jpg" alt="AllieWays — Modding & Systems Engineering" width="100%" />
+</div>
 
-A standalone Windows desktop hotkey mapper, conflict auto-resolver, and live configuration editor for **Fallout 4 Mod Organizer 2 (MO2)** setups.
+# AllieWays - Fallout 4 Keybind Studio
+
+[![AllieWays](https://img.shields.io/badge/AllieWays-Modding%20Studio-7C5CFF)](https://github.com/AllieWays)
+[![Release](https://img.shields.io/github/v/release/AllieWays/Fallout4-KeybindStudio)](https://github.com/AllieWays/Fallout4-KeybindStudio/releases)
+
+A standalone Windows desktop hotkey mapper, conflict auto-resolver, and live configuration editor for **Fallout 4** setups (MO2, Vortex, and manual installs).
+
+> **Upgrading from v1.1.3 or earlier:** Remove the old `F4SE/Plugins/FO4KeybindStudioLive.dll` before installing `AllieWays_KeybindStudioLive.dll`.
 
 ## Features
 

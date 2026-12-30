@@ -110,7 +110,7 @@ namespace
 		{
 			if (const auto ui = RE::UI::GetSingleton(); ui) {
 				ui->RegisterSink(GetSingleton());
-				REX::INFO("FO4KeybindStudioLive: registered MenuOpenCloseEvent sink"sv);
+				REX::INFO("AllieWays_KeybindStudioLive: registered MenuOpenCloseEvent sink"sv);
 			}
 		}
 
@@ -259,15 +259,15 @@ namespace
 	}
 }
 
-WIO_PLUGIN_VERSION("FO4KeybindStudioLive", "Allison Payne", 0, 1, 0);
+WIO_PLUGIN_VERSION("AllieWays_KeybindStudioLive", "AllieWays", 1, 1, 4);
 
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
-	if (!WIO::Init(a_f4se, "FO4KeybindStudioLive"sv)) {
+	if (!WIO::Init(a_f4se, "AllieWays_KeybindStudioLive"sv)) {
 		return false;
 	}
 
-	REX::INFO("FO4KeybindStudioLive loaded"sv);
+	REX::INFO("AllieWays_KeybindStudioLive v1.1.4 loaded"sv);
 
 	if (const auto messaging = F4SE::GetMessagingInterface(); messaging) {
 		messaging->RegisterListener(MessageHandler);
