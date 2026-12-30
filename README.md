@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/AllieWays/AllieWays-Brand/main/assets/banners/allieways-banner.jpg" alt="AllieWays — Modding & Systems Engineering" width="100%" />
+  <img src="docs/assets/banners/allieways-ks-banner-slim.jpg" alt="AllieWays - Fallout 4 Keybind Studio" width="100%" />
 </div>
 
 # AllieWays - Fallout 4 Keybind Studio
